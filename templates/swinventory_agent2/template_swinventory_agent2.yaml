@@ -1,0 +1,312 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 846977d1dfed4968bc5f8bdb363285bc
+      name: 'Templates/Operating systems'
+    - uuid: 5538539b4f734a39891102c552f50497
+      name: Templates/Bamodo
+  templates:
+    - uuid: 3e8d799ee99047de88adc90b9ab1ec1f
+      template: 'Windows software inventory by Zabbix agent 2'
+      name: 'Windows software inventory by Zabbix agent 2'
+      description: |
+        Software inventory of a Windows host collected by Bamodo RosterWin, the Windows software inventory plugin for Zabbix agent 2.
+
+        The plugin reads the Uninstall registry keys (HKLM, optionally HKCU) and returns the installed
+        software as JSON. The template discovers every program with a stable {#UNIQUEID} (the product GUID,
+        or the name when no GUID exists), keeps a per-program version item, counts the programs, and
+        reports installations, removals and version changes.
+
+        Setup:
+        1. Install bamodo-swinventory-plugin on the Windows host: the binary
+           zabbix-agent2-plugin-bamodo-swinventory.exe next to zabbix_agent2.exe and the configuration
+           file bamodo-swinventory.conf in zabbix_agent2.d\plugins.d\. Restart the Zabbix agent 2 service.
+        2. Link this template to the host. The polled items get, count and hash.stable pass the
+           {$SOFTWARE.*} macros as item key parameters; change the macros on the host when the defaults
+           do not fit. Plugins.BamodoSWInventory.Default.IncludeRegex in the configuration file still
+           applies, because the template sets no include parameter. The template sets no mode parameter
+           either, because the mode does not change the values of get, count and hash.stable.
+
+        Keys: swinventory.software.get (master JSON list), swinventory.software.discovery,
+        swinventory.software.count, swinventory.software.hash, swinventory.software.hash.stable,
+        swinventory.software.info[uniqueid]. Plugin parameters: Plugins.BamodoSWInventory.System.Path,
+        .Default.Mode, .Default.CacheTTL, .Default.ExcludeRegex, .Default.IncludeRegex,
+        .Default.HideSystemComponents, .Default.IncludeHKCU.
+
+        Tested on Zabbix 7.0, 7.4 and 8.0.
+
+        The "Inventory changed" and "Version changed" problems never recover by themselves: they are
+        audit events, closed by hand after review. "New software installed" recovers at the next poll.
+
+        Zabbix is a registered trademark of Zabbix LLC.
+
+        Version: 2.0.2
+        Vendor: bamodo (https://bamodo.eu)
+        License: Apache-2.0
+      vendor:
+        name: bamodo
+        version: 2.0.2
+      groups:
+        - name: 'Templates/Operating systems'
+        - name: Templates/Bamodo
+      items:
+        - uuid: df62e1b578c248d5b4b31319c66a6deb
+          name: 'Software inventory: Hash (stable)'
+          key: 'swinventory.software.hash.stable[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+          delay: 4h
+          history: 180d
+          value_type: CHAR
+          tags:
+            - tag: component
+              value: os
+          triggers:
+            - uuid: d131e0d71b4a4aec957cc04ec7d79f74
+              expression: 'last(/Windows software inventory by Zabbix agent 2/swinventory.software.hash.stable[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}],#1)<>last(/Windows software inventory by Zabbix agent 2/swinventory.software.hash.stable[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}],#2) and length(last(/Windows software inventory by Zabbix agent 2/swinventory.software.hash.stable[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]))>0'
+              recovery_mode: NONE
+              name: 'Software inventory: Inventory changed'
+              priority: INFO
+              description: |
+                The stable hash of the software list changed on {HOST.NAME}: a program was installed or removed,
+                or its version changed. The value of "Software inventory: Get list" and the items of the
+                "Software discovery" rule show the current list.
+              manual_close: 'YES'
+              tags:
+                - tag: component
+                  value: os
+                - tag: scope
+                  value: notice
+        - uuid: 93b9806fe63b45c6b370abd020e69350
+          name: 'Software inventory: Count'
+          key: 'swinventory.software.count[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+          delay: 4h
+          history: 180d
+          trends: 180d
+          tags:
+            - tag: component
+              value: os
+        - uuid: e64beadfc6f747208d1251f21825e570
+          name: 'Software inventory: Installed today'
+          type: DEPENDENT
+          key: swinventory.software.installed.today
+          value_type: TEXT
+          description: 'Programs whose install date is the current date of the Zabbix server or proxy, one per line as name, version and publisher. Returns "No software installed today" when there are none.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  // Parse JSON from master item
+                  var data = JSON.parse(value);
+                  
+                  // Get today's date in local timezone YYYY-MM-DD format
+                  var today = new Date();
+                  var year = today.getFullYear();
+                  var month = today.getMonth() + 1;
+                  var day = today.getDate();
+                  
+                  // Manual padding (padStart non disponibile in Duktape)
+                  var monthStr = month < 10 ? '0' + month : '' + month;
+                  var dayStr = day < 10 ? '0' + day : '' + day;
+                  var todayStr = year + '-' + monthStr + '-' + dayStr;
+                  
+                  // Extract software installed today
+                  var newSoftware = [];
+                  for (var i = 0; i < data.data.length; i++) {
+                    var sw = data.data[i];
+                    if (sw.INSTALLDATE === todayStr) {
+                      var entry = sw.NAME;
+                      if (sw.VERSION) {
+                        entry += ' ' + sw.VERSION;
+                      }
+                      if (sw.PUBLISHER) {
+                        entry += ' (' + sw.PUBLISHER + ')';
+                      }
+                      newSoftware.push(entry);
+                    }
+                  }
+                  
+                  // Return formatted list or "none"
+                  if (newSoftware.length === 0) {
+                    return 'No software installed today';
+                  }
+                  return newSoftware.join('\n');
+          tags:
+            - tag: component
+              value: os
+          master_item:
+            key: 'swinventory.software.get[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+        - uuid: 58d6694735214d33a9e6c6522fa4a3b0
+          name: 'Software inventory: Get list'
+          key: 'swinventory.software.get[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+          delay: 4h
+          history: 1h
+          value_type: TEXT
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '-1'
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 14fb8eed56a048f99b344616247288d5
+              expression: 'nodata(/Windows software inventory by Zabbix agent 2/swinventory.software.get[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}],12h)=1'
+              name: 'Software inventory: No data for 12h'
+              priority: WARNING
+              description: 'The master item has not returned a value for 12h. Check that Zabbix agent 2 is running on the host, that the BamodoSWInventory plugin is loaded (Plugins.BamodoSWInventory.System.Path) and that the item is supported.'
+              tags:
+                - tag: component
+                  value: os
+                - tag: scope
+                  value: notice
+      discovery_rules:
+        - uuid: e7d244476b3c4e2abea7e808c19c608c
+          name: 'Software discovery'
+          type: DEPENDENT
+          key: swinventory.software.discovery
+          lifetime: 4d
+          item_prototypes:
+            - uuid: c623eff635804c319d7c64aec0c29be2
+              name: 'Software [{#NAME}]: Info'
+              type: DEPENDENT
+              key: 'swinventory.software.info[{#UNIQUEID}]'
+              value_type: TEXT
+              preprocessing:
+                - type: CHECK_NOT_SUPPORTED
+                  parameters:
+                    - '-1'
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '{"status":"removed"}'
+                - type: JSONPATH
+                  parameters:
+                    - '$.data[?(@.UNIQUEID == ''{#UNIQUEID}'')]'
+              master_item:
+                key: 'swinventory.software.get[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+              tags:
+                - tag: component
+                  value: os
+                - tag: software
+                  value: '{#NAME}'
+            - uuid: 92f37d5dad4e4d1ca6e96c402888b800
+              name: 'Software [{#NAME}]: Version'
+              type: CALCULATED
+              key: 'swinventory.software.version[{#UNIQUEID}]'
+              delay: 4h
+              value_type: CHAR
+              params: '"{#VERSION}"'
+              preprocessing:
+                - type: CHECK_NOT_SUPPORTED
+                  parameters:
+                    - '-1'
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '{"status":"removed"}'
+                - type: REGEX
+                  parameters:
+                    - '\d+\.\d+(?:\.\d+)?'
+                    - \0
+                  error_handler: DISCARD_VALUE
+              tags:
+                - tag: component
+                  value: os
+                - tag: report
+                  value: softwarepackage
+                - tag: software
+                  value: '{#NAME}'
+              trigger_prototypes:
+                - uuid: ba6ad366d2ef42da9535d239210b1d80
+                  expression: 'change(/Windows software inventory by Zabbix agent 2/swinventory.software.version[{#UNIQUEID}])<>0'
+                  recovery_mode: NONE
+                  name: 'Software [{#NAME}]: Version changed to {ITEM.VALUE}'
+                  priority: INFO
+                  description: 'The version of {#NAME} changed to {ITEM.VALUE}. The history of the item holds the previous version.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: component
+                      value: os
+                    - tag: scope
+                      value: notice
+                    - tag: software
+                      value: '{#NAME}'
+          master_item:
+            key: 'swinventory.software.get[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}]'
+          lld_macro_paths:
+            - lld_macro: '{#UNIQUEID}'
+              path: '$.[''UNIQUEID'']'
+            - lld_macro: '{#GUID}'
+              path: '$.[''GUID'']'
+            - lld_macro: '{#INSTALLDATE}'
+              path: '$.[''INSTALLDATE'']'
+            - lld_macro: '{#INSTALLLOCATION}'
+              path: '$.[''INSTALLLOCATION'']'
+            - lld_macro: '{#NAME}'
+              path: '$.[''NAME'']'
+            - lld_macro: '{#PUBLISHER}'
+              path: '$.[''PUBLISHER'']'
+            - lld_macro: '{#SOURCE}'
+              path: '$.[''SOURCE'']'
+            - lld_macro: '{#VERSION}'
+              path: '$.[''VERSION'']'
+      tags:
+        - tag: class
+          value: software
+        - tag: target
+          value: windows
+      macros:
+        - macro: '{$SOFTWARE.CACHE.TTL}'
+          value: '300'
+          description: 'Cache lifetime in seconds, passed as cachettl to get, count and hash.stable. Within this time the plugin reuses one read of the Uninstall registry keys. Default: 300.'
+        - macro: '{$SOFTWARE.EXCLUDE.REGEX}'
+          value: '^(Security Update|Cumulative Update|Update for|Microsoft Visual C\+\+.*Redistributable)'
+          description: 'Go regular expression (RE2), passed as exclude to get, count and hash.stable. Programs whose display name matches are not reported. When empty, the plugin applies Plugins.BamodoSWInventory.Default.ExcludeRegex from its configuration file.'
+        - macro: '{$SOFTWARE.HIDE.SYSTEM}'
+          value: 'true'
+          description: 'Passed as hidesystem to get, count and hash.stable. ''true'' hides entries with the registry value SystemComponent=1, as Apps & Features does; ''false'' reports them.'
+        - macro: '{$SOFTWARE.INCLUDE.HKCU}'
+          value: 'false'
+          description: 'Passed as hkcu to get, count and hash.stable. ''true'' also reads the HKCU Uninstall key. HKCU is the hive of the account that runs Zabbix agent 2, so per-user installations of other users are not reported.'
+      dashboards:
+        - uuid: 12c686099c424af8bdfa150eff926bdd
+          name: 'Software list'
+          pages:
+            - widgets:
+                - type: honeycomb
+                  name: 'Installed software versions'
+                  width: '72'
+                  height: '14'
+                  fields:
+                    - type: STRING
+                      name: items.0
+                      value: '*'
+                    - type: STRING
+                      name: item_tags.0.tag
+                      value: report
+                    - type: INTEGER
+                      name: item_tags.0.operator
+                      value: '1'
+                    - type: STRING
+                      name: item_tags.0.value
+                      value: softwarepackage
+                    - type: STRING
+                      name: primary_label
+                      value: '{ITEM.NAME}'
+  triggers:
+    - uuid: cbd89100318c473c9cf847b7dfba5cdd
+      expression: |
+        change(/Windows software inventory by Zabbix agent 2/swinventory.software.count[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}])>0
+        and
+        last(/Windows software inventory by Zabbix agent 2/swinventory.software.installed.today)<>"No software installed today"
+      recovery_mode: RECOVERY_EXPRESSION
+      recovery_expression: 'change(/Windows software inventory by Zabbix agent 2/swinventory.software.count[cachettl={$SOFTWARE.CACHE.TTL}s,exclude={$SOFTWARE.EXCLUDE.REGEX},hidesystem={$SOFTWARE.HIDE.SYSTEM},hkcu={$SOFTWARE.INCLUDE.HKCU}])=0'
+      name: 'Software inventory: New software installed (total {ITEM.VALUE1})'
+      priority: INFO
+      description: |
+        The number of programs changed and at least one program has today's install date.
+        Installed today: {ITEM.VALUE2}
+        Total number of programs: {ITEM.VALUE1}
+      type: MULTIPLE
+      tags:
+        - tag: component
+          value: os
+        - tag: scope
+          value: notice

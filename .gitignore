@@ -1,0 +1,45 @@
+# Binaries for programs and plugins (sources, docs and scripts are tracked)
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.log
+# Build directory
+bin/
+dist/
+
+# Go workspace file
+go.work
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Distribution archives
+*.zip
+*.tar.gz
+*.tar.bz2
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
+temp/
+build/
+.claude/
+
+
+
+# Claude Code local files
+CLAUDE.md
